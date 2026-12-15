@@ -197,6 +197,12 @@ private fun BearDeskHome() {
                         Text("Ожидание изображения…", color = Color.White.copy(alpha = .7f))
                     }
                 }
+                OutlinedButton(onClick = {
+                    manager.disconnect()
+                    connectedPeer = null
+                    remoteFrame = null
+                    status = "Сеанс завершён"
+                }, modifier = Modifier.fillMaxWidth()) { Text("Остановить сеанс") }
             }
             if (connectedPeer != null && !isController) {
                 Button(
@@ -209,6 +215,14 @@ private fun BearDeskHome() {
                     Text("Включить службу управления в настройках Android")
                 }
                 Text("Для управления нужно вручную включить BearDesk в специальных возможностях Android.", color = Muted, fontSize = 12.sp)
+                OutlinedButton(onClick = {
+                    context.stopService(Intent(context, ScreenCaptureService::class.java))
+                    ScreenCaptureService.frameSink = null
+                    manager.disconnect()
+                    connectedPeer = null
+                    remoteFrame = null
+                    status = "Сеанс завершён"
+                }, modifier = Modifier.fillMaxWidth()) { Text("Остановить сеанс") }
             }
 
             Surface(color = SurfaceHigh, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
