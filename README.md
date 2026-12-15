@@ -12,3 +12,6 @@ The APK is published as the `BearDesk-debug-apk` workflow artifact.
 
 ## Safety model
 Remote sessions must be visible and explicitly approved on the device being accessed. No stealth access, hidden persistence, or bypass of Android permission prompts.
+
+
+Build workflow: `.github/workflows/android.yml`.
