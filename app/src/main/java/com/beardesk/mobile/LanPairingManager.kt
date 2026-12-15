@@ -109,6 +109,7 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
                 activate(socket)
                 pendingSocket = null
                 postPaired(pendingPeerId, false)
+                startInputReader()
             } catch (e: Exception) {
                 postError("Не удалось подтвердить подключение: ${e.message}")
                 try { socket.close() } catch (_: Exception) { }
@@ -188,6 +189,43 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
                     out.flush()
                 }
             } catch (e: Exception) { postError("Потеряно соединение: ${e.message}") }
+        }
+    }
+
+    fun sendGesture(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Int) {
+        executor.execute {
+            try {
+                synchronized(writeLock) {
+                    val out = output ?: return@execute
+                    out.writeInt(-1)
+                    out.writeFloat(startX.coerceIn(0f, 1f))
+                    out.writeFloat(startY.coerceIn(0f, 1f))
+                    out.writeFloat(endX.coerceIn(0f, 1f))
+                    out.writeFloat(endY.coerceIn(0f, 1f))
+                    out.writeInt(durationMs.coerceIn(50, 1500))
+                    out.flush()
+                }
+            } catch (e: Exception) { postError("Не удалось отправить касание: ${e.message}") }
+        }
+    }
+
+    private fun startInputReader() {
+        executor.execute {
+            try {
+                val stream = input ?: return@execute
+                while (!closed && activeSocket?.isClosed == false) {
+                    val marker = stream.readInt()
+                    if (marker != -1) throw IllegalStateException("Неизвестный пакет управления")
+                    val sx = stream.readFloat()
+                    val sy = stream.readFloat()
+                    val ex = stream.readFloat()
+                    val ey = stream.readFloat()
+                    val duration = stream.readInt()
+                    RemoteControlAccessibilityService.performRemoteGesture(sx, sy, ex, ey, duration)
+                }
+            } catch (e: Exception) {
+                if (!closed) postError("Канал управления закрыт: ${e.message}")
+            }
         }
     }
 
