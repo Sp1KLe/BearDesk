@@ -108,7 +108,38 @@ private fun BearDeskHome() {
         }
     }
 
-    Scaffold(containerColor = Canvas) { padding ->
+    if (connectedPeer != null && isController) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black)
+                .pointerInput(connectedPeer) {
+                    detectTapGestures { point ->
+                        manager.sendGesture(point.x / size.width, point.y / size.height, point.x / size.width, point.y / size.height, 80)
+                    }
+                }
+                .pointerInput(connectedPeer) {
+                    var start = androidx.compose.ui.geometry.Offset.Zero
+                    var end = androidx.compose.ui.geometry.Offset.Zero
+                    detectDragGestures(
+                        onDragStart = { start = it; end = it },
+                        onDrag = { change, _ -> end = change.position },
+                        onDragEnd = { manager.sendGesture(start.x / size.width, start.y / size.height, end.x / size.width, end.y / size.height, 350) }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (remoteFrame != null) Image(bitmap = remoteFrame!!, contentDescription = "Экран удалённого устройства", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else Text("Ожидание изображения…", color = Color.White.copy(alpha = .7f))
+            Surface(modifier = Modifier.align(Alignment.TopStart).padding(12.dp), color = Color(0x99000000), shape = RoundedCornerShape(24.dp)) {
+                Text("BearDesk • $connectedPeer", color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 12.sp)
+            }
+            FilledTonalButton(onClick = {
+                manager.disconnect()
+                connectedPeer = null
+                remoteFrame = null
+                status = "Сеанс завершён"
+            }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) { Text("Остановить") }
+        }
+    } else Scaffold(containerColor = Canvas) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding)
                 .verticalScroll(rememberScrollState())
@@ -169,41 +200,6 @@ private fun BearDeskHome() {
                 }
             }
 
-            if (connectedPeer != null && isController) {
-                Text("Экран удалённого устройства", color = Cream, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Box(
-                    Modifier.fillMaxWidth().height(360.dp).background(Color.Black, RoundedCornerShape(18.dp))
-                        .pointerInput(connectedPeer, isController) {
-                            detectTapGestures { point ->
-                                manager.sendGesture(point.x / size.width, point.y / size.height, point.x / size.width, point.y / size.height, 80)
-                            }
-                        }
-                        .pointerInput(connectedPeer, isController) {
-                            var start = androidx.compose.ui.geometry.Offset.Zero
-                            var end = androidx.compose.ui.geometry.Offset.Zero
-                            detectDragGestures(
-                                onDragStart = { start = it; end = it },
-                                onDrag = { change, _ -> end = change.position },
-                                onDragEnd = {
-                                    manager.sendGesture(start.x / size.width, start.y / size.height, end.x / size.width, end.y / size.height, 350)
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (remoteFrame != null) {
-                        Image(bitmap = remoteFrame!!, contentDescription = "Трансляция экрана", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    } else {
-                        Text("Ожидание изображения…", color = Color.White.copy(alpha = .7f))
-                    }
-                }
-                OutlinedButton(onClick = {
-                    manager.disconnect()
-                    connectedPeer = null
-                    remoteFrame = null
-                    status = "Сеанс завершён"
-                }, modifier = Modifier.fillMaxWidth()) { Text("Остановить сеанс") }
-            }
             if (connectedPeer != null && !isController) {
                 Button(
                     onClick = { projectionLauncher.launch(projectionManager.createScreenCaptureIntent()) },
