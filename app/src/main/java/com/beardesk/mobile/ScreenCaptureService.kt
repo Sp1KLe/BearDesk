@@ -11,6 +11,8 @@ import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.media.MediaProjection
 import android.media.MediaProjectionManager
 import android.os.Build
@@ -54,7 +56,8 @@ class ScreenCaptureService : Service() {
 
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = manager.getMediaProjection(code, data)
+            val activeProjection = manager.getMediaProjection(code, data)
+            projection = activeProjection
             thread = HandlerThread("BearDeskCapture").also { it.start() }
             handler = Handler(thread!!.looper)
             val metrics = DisplayMetrics()
@@ -84,11 +87,11 @@ class ScreenCaptureService : Service() {
                 } catch (_: Exception) {
                 } finally { image.close() }
             }, handler)
-            display = projection!!.createVirtualDisplay(
+            display = activeProjection.createVirtualDisplay(
                 "BearDeskScreen", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, handler
             )
-            projection!!.registerCallback(object : MediaProjection.Callback() {
+            activeProjection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { stopCapture() }
             }, handler)
         } catch (_: Exception) {
