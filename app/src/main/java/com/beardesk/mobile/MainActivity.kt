@@ -1,9 +1,16 @@
 package com.beardesk.mobile
 
 import android.os.Bundle
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,6 +68,7 @@ private fun BearDeskHome() {
     var error by remember { mutableStateOf<String?>(null) }
     var connectedPeer by remember { mutableStateOf<String?>(null) }
     var isController by remember { mutableStateOf(false) }
+    var remoteFrame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
 
     val manager = remember(deviceId) {
         LanPairingManager(context, object : LanPairingManager.Callbacks {
@@ -68,14 +78,31 @@ private fun BearDeskHome() {
                 connectedPeer = peerId
                 isController = controller
                 incomingId = null
-                status = if (controller) "Подключено. Ожидается запуск трансляции экрана." else "Подключено. Вы — принимающее устройство."
+                status = if (controller) "Подключено. Ожидается трансляция экрана." else "Подключено. Можно начать трансляцию."
             }
+            override fun onFrame(bytes: ByteArray) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { remoteFrame = it.asImageBitmap() } }
             override fun onError(message: String) { error = message; status = message }
         })
     }
     DisposableEffect(manager) {
         manager.start(deviceId)
-        onDispose { manager.close() }
+        onDispose { manager.close(); ScreenCaptureService.frameSink = null }
+    }
+
+    val projectionManager = remember { context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenCaptureService.frameSink = { bytes -> manager.sendFrame(bytes) }
+            val serviceIntent = Intent(context, ScreenCaptureService::class.java).apply {
+                putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenCaptureService.EXTRA_DATA, data)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent) else context.startService(serviceIntent)
+            status = "Трансляция экрана запущена"
+        } else {
+            status = "Разрешение на трансляцию не выдано"
+        }
     }
 
     Scaffold(containerColor = Canvas) { padding ->
@@ -139,6 +166,28 @@ private fun BearDeskHome() {
                 }
             }
 
+            if (connectedPeer != null && isController) {
+                Text("Экран удалённого устройства", color = Cream, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Box(
+                    Modifier.fillMaxWidth().height(360.dp).background(Color.Black, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (remoteFrame != null) {
+                        Image(bitmap = remoteFrame!!, contentDescription = "Трансляция экрана", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    } else {
+                        Text("Ожидание изображения…", color = Color.White.copy(alpha = .7f))
+                    }
+                }
+            }
+            if (connectedPeer != null && !isController) {
+                Button(
+                    onClick = { projectionLauncher.launch(projectionManager.createScreenCaptureIntent()) },
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) { Text("Начать трансляцию экрана") }
+                Text("Android покажет системный запрос. Трансляция начнётся только после твоего разрешения.", color = Muted, fontSize = 12.sp)
+            }
+
             Surface(color = SurfaceHigh, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (connectedPeer != null) Icons.Default.CheckCircle else Icons.Default.WifiTethering, null, tint = if (connectedPeer != null) Green else Amber, modifier = Modifier.size(28.dp))
@@ -154,7 +203,7 @@ private fun BearDeskHome() {
             }
 
             Text(
-                "Сейчас работает поиск устройств и подтверждение подключения по Wi-Fi. Трансляция экрана, удалённое управление и передача файлов — следующие этапы разработки.",
+                "Доступны подключение по Wi-Fi и отправка кадров экрана после системного разрешения. Удалённое управление и передача файлов ещё не реализованы.",
                 color = Muted, fontSize = 12.sp
             )
             Text("BearDesk • версия 0.2.0", color = Muted.copy(alpha = .7f), fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
