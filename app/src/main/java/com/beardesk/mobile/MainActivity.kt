@@ -11,9 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -112,17 +113,27 @@ private fun BearDeskHome() {
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black)
                 .pointerInput(connectedPeer) {
-                    detectTapGestures { point ->
-                        manager.sendGesture(point.x / size.width, point.y / size.height, point.x / size.width, point.y / size.height, 80)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val x = down.position.x / size.width
+                        val y = down.position.y / size.height
+                        // Send the press as soon as the finger touches the viewer.
+                        manager.sendGesture(x, y, x, y, 50)
                     }
                 }
                 .pointerInput(connectedPeer) {
-                    var start = androidx.compose.ui.geometry.Offset.Zero
-                    var end = androidx.compose.ui.geometry.Offset.Zero
+                    var previous = androidx.compose.ui.geometry.Offset.Zero
                     detectDragGestures(
-                        onDragStart = { start = it; end = it },
-                        onDrag = { change, _ -> end = change.position },
-                        onDragEnd = { manager.sendGesture(start.x / size.width, start.y / size.height, end.x / size.width, end.y / size.height, 350) }
+                        onDragStart = { previous = it },
+                        onDrag = { change, _ ->
+                            val current = change.position
+                            // Send short movement segments continuously, not only on finger-up.
+                            manager.sendGesture(
+                                previous.x / size.width, previous.y / size.height,
+                                current.x / size.width, current.y / size.height, 60
+                            )
+                            previous = current
+                        }
                     )
                 },
             contentAlignment = Alignment.Center
