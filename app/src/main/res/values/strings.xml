@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">BearDesk</string>
+    <string name="accessibility_service_description">Разрешает BearDesk выполнять касания только во время подтверждённого удалённого сеанса.</string>
+</resources>
