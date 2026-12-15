@@ -85,13 +85,14 @@ class ScreenCaptureService : Service() {
                 } catch (_: Exception) {
                 } finally { image.close() }
             }, handler)
+            // Android 14+ requires a callback to be registered before creating the virtual display.
+            activeProjection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopCapture() }
+            }, handler)
             display = activeProjection.createVirtualDisplay(
                 "BearDeskScreen", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, handler
             )
-            activeProjection.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() { stopCapture() }
-            }, handler)
         } catch (_: Exception) {
             stopSelf()
         }
