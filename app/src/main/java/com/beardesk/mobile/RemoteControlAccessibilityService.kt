@@ -52,7 +52,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
                         moveTo(currentX, currentY)
                         lineTo(currentX + 0.1f, currentY + 0.1f)
                     }
-                    val first = GestureDescription.StrokeDescription(path, 0, 80, true)
+                    val first = GestureDescription.StrokeDescription(path, 0, 16, true)
                     dispatchInFlight = true
                     val accepted = dispatchGesture(
                         GestureDescription.Builder().addStroke(first).build(),
