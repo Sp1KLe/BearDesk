@@ -73,13 +73,19 @@ class RemoteControlAccessibilityService : AccessibilityService() {
                 }
                 1 -> {
                     if (!fingerIsDown || fingerUpReceived) return
+                    // Keep only the newest position; stale MOVE events make the
+                    // remote finger trail behind the controller on a busy connection.
+                    pendingPoints.clear()
                     pendingPoints.addLast(point)
                     pumpStroke()
                 }
                 2 -> {
                     if (!fingerIsDown) return
                     fingerUpReceived = true
-                    if (pendingPoints.isEmpty()) pendingPoints.addLast(point)
+                    // UP has priority over queued movement so the remote finger
+                    // is released immediately instead of replaying old positions.
+                    pendingPoints.clear()
+                    pendingPoints.addLast(point)
                     pumpStroke()
                 }
             }
@@ -100,7 +106,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
             lineTo(next.x, next.y)
         }
         val continuation = try {
-            activeStroke!!.continueStroke(path, 0, 32, !finalSegment)
+            activeStroke!!.continueStroke(path, 0, 16, !finalSegment)
         } catch (_: Exception) {
             resetStroke()
             return
