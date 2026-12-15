@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private val Canvas = Color(0xFF171411)
 private val Surface = Color(0xFF25201B)
@@ -73,6 +76,9 @@ private fun BearDeskHome() {
     var connectedPeer by remember { mutableStateOf<String?>(null) }
     var isController by remember { mutableStateOf(false) }
     var remoteFrame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    val frameDecoder = remember { Executors.newSingleThreadExecutor() }
+    val pendingFrame = remember { AtomicReference<ByteArray?>(null) }
+    val decodingFrame = remember { AtomicBoolean(false) }
 
     val manager = remember(deviceId) {
         LanPairingManager(context, object : LanPairingManager.Callbacks {
@@ -84,13 +90,39 @@ private fun BearDeskHome() {
                 incomingId = null
                 status = if (controller) "Подключено. Ожидается трансляция экрана." else "Подключено. Можно начать трансляцию."
             }
-            override fun onFrame(bytes: ByteArray) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { remoteFrame = it.asImageBitmap() } }
+            override fun onFrame(bytes: ByteArray) {
+                pendingFrame.set(bytes)
+                if (decodingFrame.compareAndSet(false, true)) {
+                    frameDecoder.execute {
+                        try {
+                            while (true) {
+                                val latest = pendingFrame.getAndSet(null) ?: break
+                                val decoded = BitmapFactory.decodeByteArray(latest, 0, latest.size) ?: continue
+                                context.mainExecutor.execute { remoteFrame = decoded.asImageBitmap() }
+                            }
+                        } finally {
+                            decodingFrame.set(false)
+                            if (pendingFrame.get() != null && decodingFrame.compareAndSet(false, true)) {
+                                frameDecoder.execute {
+                                    try {
+                                        while (true) {
+                                            val latest = pendingFrame.getAndSet(null) ?: break
+                                            val decoded = BitmapFactory.decodeByteArray(latest, 0, latest.size) ?: continue
+                                            context.mainExecutor.execute { remoteFrame = decoded.asImageBitmap() }
+                                        }
+                                    } finally { decodingFrame.set(false) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             override fun onError(message: String) { error = message; status = message }
         })
     }
     DisposableEffect(manager) {
         manager.start(deviceId)
-        onDispose { manager.close(); ScreenCaptureService.frameSink = null }
+        onDispose { manager.close(); ScreenCaptureService.frameSink = null; frameDecoder.shutdownNow(); pendingFrame.set(null) }
     }
 
     val projectionManager = remember { context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
