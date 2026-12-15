@@ -61,7 +61,7 @@ class ScreenCaptureService : Service() {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-            val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels).toFloat())
+            val scale = minOf(1f, 1100f / maxOf(metrics.widthPixels, metrics.heightPixels).toFloat())
             val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(2)
             val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(2)
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
