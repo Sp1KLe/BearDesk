@@ -10,6 +10,8 @@ import java.io.DataOutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Consent-based LAN pairing and framed screen-image transport. */
 class LanPairingManager(context: Context, private val callbacks: Callbacks) {
@@ -25,6 +27,10 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
     private val nsd = appContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
+    private val gestureExecutor = Executors.newSingleThreadExecutor()
+    private val frameExecutor = Executors.newSingleThreadExecutor()
+    private val latestFrame = AtomicReference<ByteArray?>(null)
+    private val frameWriterRunning = AtomicBoolean(false)
     private var server: ServerSocket? = null
     @Volatile private var pendingSocket: Socket? = null
     @Volatile private var pendingPeerId = ""
@@ -180,20 +186,52 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
     /** Receiver sends JPEG frames; controller reads bounded length-prefixed packets. */
     fun sendFrame(jpeg: ByteArray) {
         if (jpeg.isEmpty() || jpeg.size > MAX_FRAME_BYTES) return
-        executor.execute {
-            try {
-                synchronized(writeLock) {
-                    val out = output ?: return@execute
-                    out.writeInt(jpeg.size)
-                    out.write(jpeg)
-                    out.flush()
+        // Keep only the newest waiting frame: old frames are useless for live viewing.
+        latestFrame.set(jpeg)
+        if (frameWriterRunning.compareAndSet(false, true)) {
+            frameExecutor.execute {
+                try {
+                    while (true) {
+                        val frame = latestFrame.getAndSet(null) ?: break
+                        val out = output ?: break
+                        out.writeInt(frame.size)
+                        out.write(frame)
+                        out.flush()
+                    }
+                } catch (e: Exception) {
+                    postError("Потеряно соединение: ${e.message}")
+                } finally {
+                    frameWriterRunning.set(false)
+                    // Close the race where a new frame arrived as the writer was stopping.
+                    if (latestFrame.get() != null && frameWriterRunning.compareAndSet(false, true)) {
+                        frameExecutor.execute { drainLatestFrames() }
+                    }
                 }
-            } catch (e: Exception) { postError("Потеряно соединение: ${e.message}") }
+            }
+        }
+    }
+
+    private fun drainLatestFrames() {
+        try {
+            while (true) {
+                val frame = latestFrame.getAndSet(null) ?: break
+                val out = output ?: break
+                out.writeInt(frame.size)
+                out.write(frame)
+                out.flush()
+            }
+        } catch (e: Exception) {
+            postError("Потеряно соединение: ${e.message}")
+        } finally {
+            frameWriterRunning.set(false)
+            if (latestFrame.get() != null && frameWriterRunning.compareAndSet(false, true)) {
+                frameExecutor.execute { drainLatestFrames() }
+            }
         }
     }
 
     fun sendGesture(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Int) {
-        executor.execute {
+        gestureExecutor.execute {
             try {
                 synchronized(writeLock) {
                     val out = output ?: return@execute
@@ -265,6 +303,9 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
         registration?.let { try { nsd.unregisterService(it) } catch (_: Exception) { } }
         discovery?.let { stopDiscovery(it) }
         executor.shutdownNow()
+        gestureExecutor.shutdownNow()
+        frameExecutor.shutdownNow()
+        latestFrame.set(null)
     }
 
     private fun postStatus(value: String) = main.post { callbacks.onStatus(value) }
