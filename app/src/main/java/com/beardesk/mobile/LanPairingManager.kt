@@ -246,6 +246,13 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
         }
     }
 
+    fun disconnect() {
+        try { activeSocket?.close() } catch (_: Exception) { }
+        activeSocket = null
+        input = null
+        output = null
+    }
+
     private fun stopDiscovery(listener: NsdManager.DiscoveryListener) {
         try { nsd.stopServiceDiscovery(listener) } catch (_: Exception) { }
     }
