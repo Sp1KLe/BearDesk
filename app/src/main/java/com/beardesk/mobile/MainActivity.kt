@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -169,7 +172,23 @@ private fun BearDeskHome() {
             if (connectedPeer != null && isController) {
                 Text("Экран удалённого устройства", color = Cream, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Box(
-                    Modifier.fillMaxWidth().height(360.dp).background(Color.Black, RoundedCornerShape(18.dp)),
+                    Modifier.fillMaxWidth().height(360.dp).background(Color.Black, RoundedCornerShape(18.dp))
+                        .pointerInput(connectedPeer, isController) {
+                            detectTapGestures { point ->
+                                manager.sendGesture(point.x / size.width, point.y / size.height, point.x / size.width, point.y / size.height, 80)
+                            }
+                        }
+                        .pointerInput(connectedPeer, isController) {
+                            var start = androidx.compose.ui.geometry.Offset.Zero
+                            var end = androidx.compose.ui.geometry.Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { start = it; end = it },
+                                onDrag = { change, _ -> end = change.position },
+                                onDragEnd = {
+                                    manager.sendGesture(start.x / size.width, start.y / size.height, end.x / size.width, end.y / size.height, 350)
+                                }
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     if (remoteFrame != null) {
@@ -186,6 +205,10 @@ private fun BearDeskHome() {
                     shape = RoundedCornerShape(16.dp)
                 ) { Text("Начать трансляцию экрана") }
                 Text("Android покажет системный запрос. Трансляция начнётся только после твоего разрешения.", color = Muted, fontSize = 12.sp)
+                TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                    Text("Включить службу управления в настройках Android")
+                }
+                Text("Для управления нужно вручную включить BearDesk в специальных возможностях Android.", color = Muted, fontSize = 12.sp)
             }
 
             Surface(color = SurfaceHigh, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -203,7 +226,7 @@ private fun BearDeskHome() {
             }
 
             Text(
-                "Доступны подключение по Wi-Fi и отправка кадров экрана после системного разрешения. Удалённое управление и передача файлов ещё не реализованы.",
+                "Доступны подключение по Wi-Fi и отправка кадров экрана после системного разрешения. Передача файлов ещё не реализована.",
                 color = Muted, fontSize = 12.sp
             )
             Text("BearDesk • версия 0.2.0", color = Muted.copy(alpha = .7f), fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
