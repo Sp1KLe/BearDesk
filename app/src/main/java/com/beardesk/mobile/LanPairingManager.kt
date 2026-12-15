@@ -230,17 +230,16 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
         }
     }
 
-    fun sendGesture(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Int) {
+    /** Sends DOWN/MOVE/UP events in order for one continuous remote finger stroke. */
+    fun sendTouchEvent(type: Int, x: Float, y: Float) {
         gestureExecutor.execute {
             try {
                 synchronized(writeLock) {
                     val out = output ?: return@execute
-                    out.writeInt(-1)
-                    out.writeFloat(startX.coerceIn(0f, 1f))
-                    out.writeFloat(startY.coerceIn(0f, 1f))
-                    out.writeFloat(endX.coerceIn(0f, 1f))
-                    out.writeFloat(endY.coerceIn(0f, 1f))
-                    out.writeInt(durationMs.coerceIn(50, 1500))
+                    out.writeInt(-2)
+                    out.writeInt(type.coerceIn(0, 2))
+                    out.writeFloat(x.coerceIn(0f, 1f))
+                    out.writeFloat(y.coerceIn(0f, 1f))
                     out.flush()
                 }
             } catch (e: Exception) { postError("Не удалось отправить касание: ${e.message}") }
@@ -253,13 +252,11 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
                 val stream = input ?: return@execute
                 while (!closed && activeSocket?.isClosed == false) {
                     val marker = stream.readInt()
-                    if (marker != -1) throw IllegalStateException("Неизвестный пакет управления")
-                    val sx = stream.readFloat()
-                    val sy = stream.readFloat()
-                    val ex = stream.readFloat()
-                    val ey = stream.readFloat()
-                    val duration = stream.readInt()
-                    RemoteControlAccessibilityService.performRemoteGesture(sx, sy, ex, ey, duration)
+                    if (marker != -2) throw IllegalStateException("Неизвестный пакет управления")
+                    val type = stream.readInt()
+                    val x = stream.readFloat()
+                    val y = stream.readFloat()
+                    RemoteControlAccessibilityService.performRemoteTouch(type, x, y)
                 }
             } catch (e: Exception) {
                 if (!closed) postError("Канал управления закрыт: ${e.message}")
