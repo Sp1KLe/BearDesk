@@ -142,7 +142,8 @@ class LanPairingManager(
             return
         }
         postStatus("Поиск устройства $targetId в этой Wi-Fi сети…")
-        lateinit var listener: NsdManager.DiscoveryListener\n        listener = object : NsdManager.DiscoveryListener {
+        lateinit var listener: NsdManager.DiscoveryListener
+        listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
