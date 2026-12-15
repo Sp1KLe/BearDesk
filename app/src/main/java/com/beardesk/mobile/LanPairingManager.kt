@@ -5,26 +5,19 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Handler
 import android.os.Looper
-import java.io.BufferedReader
-import java.io.BufferedWriter
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 
-/**
- * Local-network pairing only. A peer is never considered connected until the
- * receiving device explicitly accepts the incoming request.
- */
-class LanPairingManager(
-    context: Context,
-    private val callbacks: Callbacks
-) {
+/** Consent-based LAN pairing and framed screen-image transport. */
+class LanPairingManager(context: Context, private val callbacks: Callbacks) {
     interface Callbacks {
         fun onStatus(message: String)
         fun onIncomingRequest(controllerId: String)
         fun onPaired(peerId: String, isController: Boolean)
+        fun onFrame(bytes: ByteArray)
         fun onError(message: String)
     }
 
@@ -33,13 +26,16 @@ class LanPairingManager(
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
     private var server: ServerSocket? = null
-    private var pendingSocket: Socket? = null
-    private var pendingPeerId: String = ""
-    private var activeSocket: Socket? = null
-    private var registration: NsdManager.RegistrationListener? = null
-    private var discovery: NsdManager.DiscoveryListener? = null
-    private var ownId: String = ""
+    @Volatile private var pendingSocket: Socket? = null
+    @Volatile private var pendingPeerId = ""
+    @Volatile private var activeSocket: Socket? = null
+    @Volatile private var input: DataInputStream? = null
+    @Volatile private var output: DataOutputStream? = null
+    @Volatile private var registration: NsdManager.RegistrationListener? = null
+    @Volatile private var discovery: NsdManager.DiscoveryListener? = null
+    private var ownId = ""
     @Volatile private var closed = false
+    private val writeLock = Any()
 
     fun start(deviceId: String) {
         ownId = deviceId
@@ -54,7 +50,7 @@ class LanPairingManager(
                     executor.execute { handleIncoming(socket) }
                 }
             } catch (e: Exception) {
-                if (!closed) postError("Не удалось запустить локальное подключение: ${e.message}")
+                if (!closed) postError("Не удалось запустить локальную службу: ${e.message}")
             }
         }
     }
@@ -66,58 +62,55 @@ class LanPairingManager(
             setPort(port)
         }
         val listener = object : NsdManager.RegistrationListener {
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                postError("Не удалось объявить устройство в Wi-Fi сети (код $errorCode)")
-            }
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = postError("Ошибка объявления устройства: $errorCode")
             override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
-            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
-                postStatus("Ожидание подключений в этой Wi-Fi сети")
-            }
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = postStatus("Ожидание подключений в Wi-Fi")
             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
         }
         registration = listener
-        try {
-            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (e: Exception) {
-            postError("Ошибка обнаружения устройств: ${e.message}")
+        try { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
+        catch (e: Exception) { postError("Ошибка обнаружения: ${e.message}") }
+    }
+
+    private fun readLine(socket: Socket): String {
+        val bytes = ArrayList<Byte>()
+        while (bytes.size < 128) {
+            val b = socket.getInputStream().read()
+            if (b < 0 || b == 10) break
+            if (b != 13) bytes.add(b.toByte())
         }
+        return bytes.toByteArray().toString(Charsets.UTF_8)
+    }
+
+    private fun writeLine(socket: Socket, value: String) {
+        socket.getOutputStream().write((value + "\n").toByteArray(Charsets.UTF_8))
+        socket.getOutputStream().flush()
     }
 
     private fun handleIncoming(socket: Socket) {
         try {
             socket.soTimeout = 30_000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-            val request = reader.readLine() ?: throw IllegalStateException("Пустой запрос")
-            val parts = request.split("|")
-            if (parts.size != 2 || parts[0] != "PAIR" || !parts[1].matches(Regex("\\d{6}"))) {
-                writer.write("REJECT\n")
-                writer.flush()
-                socket.close()
-                return
+            val request = readLine(socket).split("|")
+            if (request.size != 2 || request[0] != "PAIR" || !request[1].matches(Regex("\\d{6}"))) {
+                writeLine(socket, "REJECT"); socket.close(); return
             }
-            val controllerId = parts[1]
             pendingSocket?.close()
             pendingSocket = socket
-            pendingPeerId = controllerId
-            postIncoming(controllerId)
-        } catch (e: Exception) {
-            try { socket.close() } catch (_: Exception) { }
-        }
+            pendingPeerId = request[1]
+            postIncoming(request[1])
+        } catch (_: Exception) { try { socket.close() } catch (_: Exception) { } }
     }
 
     fun acceptIncoming() {
         val socket = pendingSocket ?: return
         executor.execute {
             try {
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                writer.write("ACCEPT\n")
-                writer.flush()
-                activeSocket = socket
+                writeLine(socket, "ACCEPT")
+                activate(socket)
                 pendingSocket = null
                 postPaired(pendingPeerId, false)
             } catch (e: Exception) {
-                postError("Не удалось подтвердить подключение")
+                postError("Не удалось подтвердить подключение: ${e.message}")
                 try { socket.close() } catch (_: Exception) { }
             }
         }
@@ -127,60 +120,35 @@ class LanPairingManager(
         val socket = pendingSocket ?: return
         pendingSocket = null
         executor.execute {
-            try {
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                writer.write("REJECT\n")
-                writer.flush()
-            } catch (_: Exception) { }
+            try { writeLine(socket, "REJECT") } catch (_: Exception) { }
             try { socket.close() } catch (_: Exception) { }
         }
     }
 
     fun connect(targetId: String) {
-        if (!targetId.matches(Regex("\\d{6}"))) {
-            postError("Введите шестизначный ID")
-            return
-        }
-        postStatus("Поиск устройства $targetId в этой Wi-Fi сети…")
+        if (!targetId.matches(Regex("\\d{6}"))) { postError("Введите шестизначный ID"); return }
+        postStatus("Поиск устройства $targetId…")
         lateinit var listener: NsdManager.DiscoveryListener
         listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                stopDiscovery(this)
-                postError("Не удалось начать поиск устройств (код $errorCode)")
-            }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                stopDiscovery(this)
-            }
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { stopDiscovery(this); postError("Ошибка поиска: $errorCode") }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = stopDiscovery(this)
             override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 if (serviceInfo.serviceName == "BearDesk-$targetId") {
                     try {
                         nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-                                stopDiscovery(listener)
-                                postError("Не удалось найти устройство (код $errorCode)")
-                            }
-                            override fun onServiceResolved(info: NsdServiceInfo) {
-                                stopDiscovery(listener)
-                                connectResolved(info)
-                            }
+                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) { stopDiscovery(listener); postError("Устройство не найдено: $errorCode") }
+                            override fun onServiceResolved(info: NsdServiceInfo) { stopDiscovery(listener); connectResolved(info) }
                         })
-                    } catch (e: Exception) {
-                        stopDiscovery(listener)
-                        postError("Ошибка поиска устройства: ${e.message}")
-                    }
+                    } catch (e: Exception) { stopDiscovery(listener); postError("Ошибка поиска: ${e.message}") }
                 }
             }
         }
         discovery = listener
-        try {
-            nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (e: Exception) {
-            stopDiscovery(listener)
-            postError("Не удалось начать поиск: ${e.message}")
-        }
+        try { nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+        catch (e: Exception) { stopDiscovery(listener); postError("Не удалось начать поиск: ${e.message}") }
     }
 
     private fun connectResolved(info: NsdServiceInfo) {
@@ -188,21 +156,54 @@ class LanPairingManager(
             try {
                 val socket = Socket(info.host, info.port)
                 socket.soTimeout = 30_000
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-                writer.write("PAIR|$ownId\n")
-                writer.flush()
+                writeLine(socket, "PAIR|$ownId")
                 postStatus("Запрос отправлен. Подтвердите его на втором телефоне.")
-                val response = reader.readLine()
-                if (response == "ACCEPT") {
-                    activeSocket = socket
+                if (readLine(socket) == "ACCEPT") {
+                    activate(socket)
                     postPaired(info.serviceName.removePrefix("BearDesk-"), true)
+                    startFrameReader()
                 } else {
-                    socket.close()
-                    postStatus("Подключение отклонено")
+                    socket.close(); postStatus("Подключение отклонено")
+                }
+            } catch (e: Exception) { postError("Не удалось подключиться. Проверьте общую Wi-Fi сеть.") }
+        }
+    }
+
+    private fun activate(socket: Socket) {
+        socket.soTimeout = 0
+        activeSocket = socket
+        input = DataInputStream(socket.getInputStream())
+        output = DataOutputStream(socket.getOutputStream())
+    }
+
+    /** Receiver sends JPEG frames; controller reads bounded length-prefixed packets. */
+    fun sendFrame(jpeg: ByteArray) {
+        if (jpeg.isEmpty() || jpeg.size > MAX_FRAME_BYTES) return
+        executor.execute {
+            try {
+                synchronized(writeLock) {
+                    val out = output ?: return@execute
+                    out.writeInt(jpeg.size)
+                    out.write(jpeg)
+                    out.flush()
+                }
+            } catch (e: Exception) { postError("Потеряно соединение: ${e.message}") }
+        }
+    }
+
+    private fun startFrameReader() {
+        executor.execute {
+            try {
+                val stream = input ?: return@execute
+                while (!closed && activeSocket?.isClosed == false) {
+                    val size = stream.readInt()
+                    if (size <= 0 || size > MAX_FRAME_BYTES) throw IllegalStateException("Некорректный размер кадра")
+                    val frame = ByteArray(size)
+                    stream.readFully(frame)
+                    main.post { callbacks.onFrame(frame) }
                 }
             } catch (e: Exception) {
-                postError("Не удалось подключиться. Проверьте, что оба телефона в одной Wi-Fi сети.")
+                if (!closed) postError("Трансляция прервана: ${e.message}")
             }
         }
     }
@@ -228,5 +229,6 @@ class LanPairingManager(
 
     companion object {
         private const val SERVICE_TYPE = "_beardesk._tcp."
+        private const val MAX_FRAME_BYTES = 2 * 1024 * 1024
     }
 }
