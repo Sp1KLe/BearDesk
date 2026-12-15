@@ -276,7 +276,7 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
                     if (size <= 0 || size > MAX_FRAME_BYTES) throw IllegalStateException("Некорректный размер кадра")
                     val frame = ByteArray(size)
                     stream.readFully(frame)
-                    main.post { callbacks.onFrame(frame) }
+                    callbacks.onFrame(frame)
                 }
             } catch (e: Exception) {
                 if (!closed) postError("Трансляция прервана: ${e.message}")
