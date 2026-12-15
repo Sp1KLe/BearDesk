@@ -16,10 +16,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.random.Random
 
 private val Canvas = Color(0xFF171411)
 private val Surface = Color(0xFF25201B)
@@ -50,9 +50,33 @@ private fun BearDeskTheme(content: @Composable () -> Unit) {
 
 @Composable
 private fun BearDeskHome() {
+    val context = LocalContext.current
     var deviceId by remember { mutableStateOf((100000..999999).random().toString()) }
     var targetId by remember { mutableStateOf("") }
     var showInfo by remember { mutableStateOf(false) }
+    var incomingId by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf("Запуск локальной службы…") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var connectedPeer by remember { mutableStateOf<String?>(null) }
+    var isController by remember { mutableStateOf(false) }
+
+    val manager = remember(deviceId) {
+        LanPairingManager(context, object : LanPairingManager.Callbacks {
+            override fun onStatus(message: String) { status = message }
+            override fun onIncomingRequest(controllerId: String) { incomingId = controllerId }
+            override fun onPaired(peerId: String, controller: Boolean) {
+                connectedPeer = peerId
+                isController = controller
+                incomingId = null
+                status = if (controller) "Подключено. Ожидается запуск трансляции экрана." else "Подключено. Вы — принимающее устройство."
+            }
+            override fun onError(message: String) { error = message; status = message }
+        })
+    }
+    DisposableEffect(manager) {
+        manager.start(deviceId)
+        onDispose { manager.close() }
+    }
 
     Scaffold(containerColor = Canvas) { padding ->
         Column(
@@ -68,7 +92,7 @@ private fun BearDeskHome() {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("BearDesk", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Cream)
-                    Text("Удалённый доступ • локальная сеть", fontSize = 12.sp, color = Muted)
+                    Text("Удалённый доступ • одна Wi-Fi сеть", fontSize = 12.sp, color = Muted)
                 }
                 IconButton(onClick = { showInfo = true }) { Icon(Icons.Default.Info, "О приложении", tint = Muted) }
             }
@@ -85,74 +109,90 @@ private fun BearDeskHome() {
                         }
                     }
                     Text("Ваш ID устройства", color = Muted, fontSize = 14.sp)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(deviceId, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Cream, letterSpacing = 3.sp, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { deviceId = (100000..999999).random().toString() }) {
-                            Icon(Icons.Default.Refresh, "Обновить ID", tint = Amber)
-                        }
-                    }
-                    Text("Показывайте ID только человеку, которому доверяете.", color = Muted, fontSize = 12.sp)
+                    Text(deviceId, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Cream, letterSpacing = 3.sp)
+                    Text("Введите этот ID на другом телефоне в той же Wi-Fi сети.", color = Muted, fontSize = 12.sp)
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Новое подключение", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Cream)
+                Text("Подключиться к устройству", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Cream)
                 OutlinedTextField(
                     value = targetId,
                     onValueChange = { targetId = it.filter(Char::isDigit).take(6) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("ID удалённого устройства") },
+                    label = { Text("ID второго устройства") },
                     placeholder = { Text("Например, 482193") },
                     leadingIcon = { Icon(Icons.Default.DesktopWindows, null) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp)
                 )
                 Button(
-                    onClick = { },
-                    enabled = targetId.length == 6,
+                    onClick = { error = null; manager.connect(targetId) },
+                    enabled = targetId.length == 6 && connectedPeer == null,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color(0xFF38200D))
                 ) {
                     Icon(Icons.Default.Link, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Подключиться", fontWeight = FontWeight.Bold)
+                    Text("Найти и подключиться", fontWeight = FontWeight.Bold)
                 }
-                Text("Подключение появится после настройки защищённого обмена и подтверждения на втором устройстве.", color = Muted, fontSize = 12.sp)
             }
 
             Surface(color = SurfaceHigh, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Shield, null, tint = Amber, modifier = Modifier.size(28.dp))
+                    Icon(if (connectedPeer != null) Icons.Default.CheckCircle else Icons.Default.WifiTethering, null, tint = if (connectedPeer != null) Green else Amber, modifier = Modifier.size(28.dp))
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Подключение только с разрешения", color = Cream, fontWeight = FontWeight.SemiBold)
-                        Text("На принимающем устройстве будет виден запрос, который нужно подтвердить.", color = Muted, fontSize = 12.sp)
+                        Text(if (connectedPeer != null) "Устройство подключено" else "Состояние", color = Cream, fontWeight = FontWeight.SemiBold)
+                        Text(status, color = Muted, fontSize = 12.sp)
+                        if (connectedPeer != null) {
+                            Text(if (isController) "Роль: управляющее устройство" else "Роль: устройство, которое передаёт экран", color = Green, fontSize = 12.sp)
+                        }
                     }
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.History, null, tint = Muted)
-                Spacer(Modifier.width(8.dp))
-                Text("История подключений", color = Cream, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                Text("Пока пусто", color = Muted, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("BearDesk  •  версия 0.1.0", color = Muted.copy(alpha = .7f), fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text(
+                "Сейчас работает поиск устройств и подтверждение подключения по Wi-Fi. Трансляция экрана, удалённое управление и передача файлов — следующие этапы разработки.",
+                color = Muted, fontSize = 12.sp
+            )
+            Text("BearDesk • версия 0.2.0", color = Muted.copy(alpha = .7f), fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
+    }
+
+    if (incomingId != null) {
+        AlertDialog(
+            onDismissRequest = { manager.rejectIncoming(); incomingId = null },
+            title = { Text("Запрос на подключение") },
+            text = { Text("Устройство с ID $incomingId хочет подключиться к вашему телефону. Разрешить подключение?") },
+            confirmButton = {
+                TextButton(onClick = { manager.acceptIncoming(); incomingId = null }) { Text("Разрешить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { manager.rejectIncoming(); incomingId = null }) { Text("Отклонить") }
+            },
+            containerColor = Surface, titleContentColor = Cream, textContentColor = Muted
+        )
+    }
+
+    if (error != null) {
+        AlertDialog(
+            onDismissRequest = { error = null },
+            title = { Text("Не удалось подключиться") },
+            text = { Text(error.orEmpty()) },
+            confirmButton = { TextButton(onClick = { error = null }) { Text("ОК") } },
+            containerColor = Surface, titleContentColor = Cream, textContentColor = Muted
+        )
     }
 
     if (showInfo) {
         AlertDialog(
             onDismissRequest = { showInfo = false },
             title = { Text("BearDesk") },
-            text = { Text("Первая версия интерфейса Android. Подключение будет работать в локальной Wi-Fi сети, с явным подтверждением на принимающем устройстве. Сейчас сетевой обмен ещё не реализован.") },
+            text = { Text("Версия 0.2.0 умеет находить устройства BearDesk в одной Wi-Fi сети и запрашивать разрешение на подключение. Передача экрана, управление и обмен файлами пока не реализованы. Для каждого подключения требуется явное подтверждение на принимающем телефоне.") },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Понятно") } },
-            containerColor = Surface,
-            titleContentColor = Cream,
-            textContentColor = Muted
+            containerColor = Surface, titleContentColor = Cream, textContentColor = Muted
         )
     }
 }
