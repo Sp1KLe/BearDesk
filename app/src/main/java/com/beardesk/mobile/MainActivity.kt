@@ -13,8 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -147,26 +147,21 @@ private fun BearDeskHome() {
                 .pointerInput(connectedPeer) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val x = down.position.x / size.width
-                        val y = down.position.y / size.height
-                        // Send the press as soon as the finger touches the viewer.
-                        manager.sendGesture(x, y, x, y, 50)
-                    }
-                }
-                .pointerInput(connectedPeer) {
-                    var previous = androidx.compose.ui.geometry.Offset.Zero
-                    detectDragGestures(
-                        onDragStart = { previous = it },
-                        onDrag = { change, _ ->
-                            val current = change.position
-                            // Send short movement segments continuously, not only on finger-up.
-                            manager.sendGesture(
-                                previous.x / size.width, previous.y / size.height,
-                                current.x / size.width, current.y / size.height, 60
-                            )
-                            previous = current
+                        manager.sendTouchEvent(0, down.position.x / size.width, down.position.y / size.height)
+                        var finished = false
+                        while (!finished) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val x = change.position.x / size.width
+                            val y = change.position.y / size.height
+                            if (change.pressed) {
+                                manager.sendTouchEvent(1, x, y)
+                            } else {
+                                manager.sendTouchEvent(2, x, y)
+                                finished = true
+                            }
                         }
-                    )
+                    }
                 },
             contentAlignment = Alignment.Center
         ) {
