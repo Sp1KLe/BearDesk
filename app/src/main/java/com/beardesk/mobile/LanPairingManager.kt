@@ -34,6 +34,7 @@ class LanPairingManager(
     private val executor = Executors.newCachedThreadPool()
     private var server: ServerSocket? = null
     private var pendingSocket: Socket? = null
+    private var pendingPeerId: String = ""
     private var activeSocket: Socket? = null
     private var registration: NsdManager.RegistrationListener? = null
     private var discovery: NsdManager.DiscoveryListener? = null
@@ -98,6 +99,7 @@ class LanPairingManager(
             val controllerId = parts[1]
             pendingSocket?.close()
             pendingSocket = socket
+            pendingPeerId = controllerId
             postIncoming(controllerId)
         } catch (e: Exception) {
             try { socket.close() } catch (_: Exception) { }
@@ -113,7 +115,7 @@ class LanPairingManager(
                 writer.flush()
                 activeSocket = socket
                 pendingSocket = null
-                postPaired("Устройство", false)
+                postPaired(pendingPeerId, false)
             } catch (e: Exception) {
                 postError("Не удалось подтвердить подключение")
                 try { socket.close() } catch (_: Exception) { }
@@ -140,7 +142,7 @@ class LanPairingManager(
             return
         }
         postStatus("Поиск устройства $targetId в этой Wi-Fi сети…")
-        val listener = object : NsdManager.DiscoveryListener {
+        lateinit var listener: NsdManager.DiscoveryListener\n        listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
