@@ -61,7 +61,7 @@ class ScreenCaptureService : Service() {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-            val scale = minOf(1f, 800f / maxOf(metrics.widthPixels, metrics.heightPixels).toFloat())
+            val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels).toFloat())
             val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(2)
             val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(2)
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
@@ -78,7 +78,7 @@ class ScreenCaptureService : Service() {
                     val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
                     padded.recycle()
                     val bytes = ByteArrayOutputStream().use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 45, out); out.toByteArray()
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 65, out); out.toByteArray()
                     }
                     bitmap.recycle()
                     if (bytes.size <= 2 * 1024 * 1024) frameSink?.invoke(bytes)
