@@ -62,9 +62,9 @@ class LanPairingManager(context: Context, private val callbacks: Callbacks) {
             setPort(port)
         }
         val listener = object : NsdManager.RegistrationListener {
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = postError("Ошибка объявления устройства: $errorCode")
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) { postError("Ошибка объявления устройства: $errorCode") }
             override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
-            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = postStatus("Ожидание подключений в Wi-Fi")
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) { postStatus("Ожидание подключений в Wi-Fi") }
             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
         }
         registration = listener
