@@ -13,8 +13,6 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.media.MediaProjection
-import android.media.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
